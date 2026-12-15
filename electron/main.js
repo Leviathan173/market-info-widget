@@ -738,16 +738,20 @@ function toggleVisibility() {
   if (tray) refreshTrayMenu();
 }
 
+/**
+ * 开机自启。不要附加 --hidden：ready-to-show 会据此跳过 win.show()，
+ * 开机后窗口和任务栏条都不显示，桌面上只剩一个托盘图标。
+ */
 function setAutoLaunch(on) {
   const enabled = Boolean(on);
   try {
     if (app.isPackaged) {
-      app.setLoginItemSettings({ openAtLogin: enabled, path: process.execPath, args: ['--hidden'] });
+      app.setLoginItemSettings({ openAtLogin: enabled, path: process.execPath });
     } else {
       app.setLoginItemSettings({
         openAtLogin: enabled,
         path: process.execPath,
-        args: [path.resolve(__dirname, '..'), '--hidden'],
+        args: [path.resolve(__dirname, '..')],
       });
     }
   } catch (err) {
@@ -756,6 +760,28 @@ function setAutoLaunch(on) {
   store.set({ autoLaunch: enabled });
   if (tray) refreshTrayMenu();
   send('settings:changed', { autoLaunch: enabled });
+}
+
+/** 读取登录项时的定位参数，必须与写入时保持一致，否则会匹配不到 */
+function loginItemOptions() {
+  if (app.isPackaged) return {};
+  return { path: process.execPath, args: [path.resolve(__dirname, '..')] };
+}
+
+/**
+ * 按设置校准登录项：注册表里残留旧值（例如早先带 --hidden 的命令）时重写一次。
+ * 这样改了自启行为后不需要用户手动关掉再打开开关。
+ */
+function syncAutoLaunch() {
+  const want = Boolean(store.get('autoLaunch'));
+  let actual = false;
+  try {
+    actual = Boolean(app.getLoginItemSettings(loginItemOptions()).openAtLogin);
+  } catch (err) {
+    console.error('[autolaunch] 读取失败:', err.message);
+    return;
+  }
+  if (actual !== want) setAutoLaunch(want);
 }
 
 function applySettings(patch = {}) {
@@ -1070,6 +1096,7 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc();
     // 先注册热键，渲染进程初始化时才能拿到真实键位
     registerShortcuts();
+    syncAutoLaunch();
     createWindow();
 
     tray = new Tray(createIcon(32));
